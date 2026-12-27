@@ -172,7 +172,7 @@ pub struct Traverse {
     pub dh: f32,
     pub cost: f32,
 }
-/// A balanced move can cross one missing cell or climb a two-unit wall.
+/// Walls are climbed automatically. Balance is required for a one-cell gap.
 pub fn traverse(pos: (i32, i32), dir: (i32, i32), balance: bool, energy: f32) -> Option<Traverse> {
     let (x, z) = pos;
     let (dx, dz) = dir;
@@ -186,7 +186,7 @@ pub fn traverse(pos: (i32, i32), dir: (i32, i32), balance: bool, energy: f32) ->
     let next = tile(x + dx, z + dz);
     let (distance, nh, cost) = match next {
         Some(nh) if (nh - h).abs() <= 1. => (1, nh, 0.),
-        Some(nh) if balance && nh - h > 1. => (1, nh, 0.),
+        Some(nh) if nh - h > 1. => (1, nh, 0.),
         None if balance => {
             if level_index() == 1 && (x + 2 * dx, z + 2 * dz) == MORROW {
                 return None;
@@ -232,12 +232,26 @@ pub fn surge(pos: (i32, i32), dir: (i32, i32), energy: f32) -> Option<Traverse> 
         cost: 0.45,
     })
 }
+pub fn wall_direction(pos: (i32, i32)) -> Option<&'static str> {
+    let h = tile(pos.0, pos.1)?;
+    for (dx, dz, key) in [
+        (1, 0, "D / RIGHT"),
+        (-1, 0, "A / LEFT"),
+        (0, -1, "W / UP"),
+        (0, 1, "S / DOWN"),
+    ] {
+        if tile(pos.0 + dx, pos.1 + dz).map_or(false, |n| n - h > 1.) {
+            return Some(key);
+        }
+    }
+    None
+}
 pub fn can_lean(pos: (i32, i32), dir: (i32, i32)) -> bool {
     let (x, z) = pos;
     let (dx, dz) = dir;
     match (tile(x, z), tile(x + dx, z + dz)) {
         (Some(_), None) => true,
-        (Some(h), Some(nh)) if nh - h > 1. => true,
+        (Some(_), Some(_)) => false,
         _ => false,
     }
 }

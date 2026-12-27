@@ -109,7 +109,7 @@ impl Game {
             self.message(if self.balancing && self.energy < 0.38 {
                 "BALANCE LOW - RELEASE SHIFT"
             } else if wall {
-                "HOLD SHIFT TO CLIMB"
+                "HOLD MOVE KEY TO CLIMB"
             } else if can_lean(self.pos, (dx, dz)) {
                 "HOLD SHIFT TO CROSS A GAP"
             } else {
@@ -158,11 +158,8 @@ impl Game {
             return;
         }
         if let Some((m, p)) = self.roll {
-            // A wall climb needs a held balance input until the lip is reached.
-            if m.dh > 1.
-                && (!self.balancing || (self.small < 0.99 && self.held != Some((m.dx, m.dz))))
-                && p < 0.72
-            {
+            // Keep the movement key held while climbing. Releasing it drops the block.
+            if m.dh > 1. && self.held != Some((m.dx, m.dz)) && p < 0.72 {
                 self.roll = None;
                 let u = (p / 0.62).min(1.);
                 let y = tile(self.pos.0, self.pos.1).unwrap_or(0.) + m.dh * u * u * (3. - 2. * u);
@@ -255,11 +252,19 @@ impl Game {
         }
         if let Some((m, p)) = self.roll {
             if m.dh > 0. {
-                // Lift vertically beside the wall, then roll across its top.
+                // Keep the block upright. Lift beside the wall before moving onto the lip.
                 let lift = (p / 0.62).min(1.);
                 let ease = lift * lift * (3. - 2. * lift);
                 let r = ((p - 0.62) / 0.38).clamp(0., 1.);
-                return ((x, z, h + m.dh * ease), Some((m.dx, m.dz, r)));
+                let slide = r * r * (3. - 2. * r);
+                return (
+                    (
+                        x + m.dx as f32 * slide,
+                        z + m.dz as f32 * slide,
+                        h + m.dh * ease,
+                    ),
+                    None,
+                );
             }
             if m.dh < 0. {
                 let r = (p / 0.55).min(1.);
@@ -495,7 +500,7 @@ const DIALOGUE: [(&str, &str, &str, &str); 5] = [
     (
         "MORROW",
         ":)",
-        "Hold Shift against a wall to climb.",
+        "Hold the move key into a wall to climb.",
         "Keep moving. A small block cannot cling forever.",
     ),
 ];
@@ -597,7 +602,7 @@ fn draw(c: &mut Canvas, g: &Game, t: f32, a: &Audio) {
             }
             c.text("ENTER TO SELECT", 36, 430, 2, MUTED);
             c.rect(36, 547, 888, 1, 0x34505a);
-            c.text("TILTBIT / 0.4", 36, 566, 2, MUTED);
+            c.text("TILTBIT / 0.4.1", 36, 566, 2, MUTED);
             c.text("LINUX EDITION", 758, 566, 2, MUTED);
         }
         Screen::Levels => {
@@ -717,9 +722,17 @@ fn draw(c: &mut Canvas, g: &Game, t: f32, a: &Audio) {
             if g.screen == Screen::Game && g.notice > 0. {
                 c.rect(235, 486, 490, 38, 0x173b43);
                 c.text(g.hint, 252, 496, 2, AQUA);
+            } else if g.screen == Screen::Game
+                && g.roll.is_none()
+                && g.fall.is_none()
+                && wall_direction(g.pos).is_some()
+            {
+                let key = wall_direction(g.pos).unwrap();
+                c.rect(270, 486, 420, 38, 0x173b43);
+                c.text(&format!("HOLD {} TO CLIMB WALL", key), 287, 496, 2, AQUA);
             } else if g.screen == Screen::Game && g.pos == spec().start && g.moves == 0 {
                 c.rect(205, 486, 550, 38, 0x173b43);
-                c.text("COLLECT SHARDS / HOLD SHIFT AT GAPS", 222, 496, 2, AQUA);
+                c.text("MOVE WITH WASD / SHIFT AT GAPS", 222, 496, 2, AQUA);
             }
             if g.screen == Screen::Game
                 && level_index() == 1
@@ -1024,7 +1037,7 @@ mod tests {
     #[test]
     fn second_level_route_and_tall_walls() {
         set_level(1);
-        assert!(traverse((15, 14), (1, 0), false, 1.).is_none());
+        assert_eq!(traverse((15, 14), (1, 0), false, 1.).unwrap().dh, 4.);
         assert_eq!(traverse((15, 14), (1, 0), true, 0.).unwrap().dh, 4.);
         assert!(traverse((8, 13), (1, 0), true, 1.).is_none());
         let mut seen = std::collections::HashSet::new();
@@ -1066,7 +1079,7 @@ mod tests {
         let ((x, _, h), rot) = g.pose();
         assert_eq!(x, 15.5);
         assert!(h > 0. && h < 4.);
-        assert_eq!(rot.unwrap().2, 0.);
+        assert!(rot.is_none());
         g.roll = Some((
             Traverse {
                 dx: 1,
@@ -1081,10 +1094,10 @@ mod tests {
         set_level(0);
     }
     #[test]
-    fn gaps_require_charge_and_walls_require_balance() {
+    fn gaps_require_charge_and_walls_auto_climb() {
         assert!(traverse((10, 20), (1, 0), false, 1.).is_none());
         assert_eq!(traverse((10, 20), (1, 0), true, 1.).unwrap().distance, 2);
-        assert!(traverse((18, 10), (0, -1), false, 1.).is_none());
+        assert_eq!(traverse((18, 10), (0, -1), false, 1.).unwrap().dh, 2.);
         assert_eq!(traverse((18, 10), (0, -1), true, 1.).unwrap().dh, 2.);
         assert!(traverse((18, 10), (0, -1), true, 0.1).is_some());
         assert!(surge((8, 20), (1, 0), 1.).is_none());

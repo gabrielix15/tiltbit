@@ -13,7 +13,8 @@ Falling returns you to the last hidden checkpoint. Checkpoints activate as you p
 | Action | Key |
 | --- | --- |
 | Roll on the grid | WASD or arrow keys |
-| Balance / climb | Hold Shift and move toward a wall or gap |
+| Climb | Hold the movement key toward the wall |
+| Balance / cross a gap | Hold Shift and move toward the gap |
 | Talk | Y near Morrow in Echo Terrace |
 | Advance dialogue | Enter, Space, or Y |
 | Close dialogue | Esc |
@@ -26,7 +27,7 @@ Falling returns you to the last hidden checkpoint. Checkpoints activate as you p
 | Navigate menus | Up / down |
 | Select | Enter / Space |
 
-Direction keys follow the level's grid axes in the isometric view. Hold Shift and move toward a one-cell gap to cross it. Gap crossings consume charge. Hold Shift against a wall to climb it. Wall climbs work at any height and require holding Shift until the lip. After shrinking, keep the direction held during the climb as well. Release Shift to recharge. Holding Shift toward an exposed edge also leans the block. The overview shows the full route and remaining shards.
+Direction keys follow the level's grid axes in the isometric view. Hold Shift and move toward a one-cell gap to cross it. Gap crossings consume charge. Walk into a wall and hold the movement key to climb. The block stays upright during the climb. An on-screen prompt shows the key when you are next to a wall. Release the key before reaching the top to drop. Release Shift to recharge. Holding Shift toward an exposed edge also leans the block. The overview shows the full route and remaining shards.
 
 Surge rolls three consecutive flat tiles in the facing direction and costs charge. Teal recharge pads restore charge quickly while occupied. Surge cannot cross gaps or walls. Menu buttons also support the mouse.
 
