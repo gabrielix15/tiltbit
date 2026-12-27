@@ -44,6 +44,7 @@ struct Voice {
     length: i32,
     gain: f32,
     pan: f32,
+    sweep: f32,
 }
 pub struct Audio {
     device: u32,
@@ -99,6 +100,8 @@ impl Audio {
             2 => &[164.81, 130.81],
             3 => &[523.25, 659.25, 783.99, 1046.5],
             4 => &[392., 523.25],
+            6 => &[430., 220.],
+            7 => &[330., 440., 660.],
             _ => &[293.66, 440., 587.33],
         };
         for (i, &freq) in notes.iter().enumerate() {
@@ -106,9 +109,16 @@ impl Audio {
                 phase: 0.,
                 hz: freq,
                 age: -(i as i32 * 1800),
-                length: if kind == 3 { 22000 } else { 9500 },
+                length: if kind == 6 {
+                    32000
+                } else if kind == 3 || kind == 7 {
+                    22000
+                } else {
+                    9500
+                },
                 gain: 0.14,
                 pan: (i as f32 - 1.) * 0.16,
+                sweep: if kind == 6 { -0.78 } else { 0. },
             });
         }
         if self.voices.len() > 32 {
@@ -203,11 +213,17 @@ impl Audio {
                     for voice in &mut self.voices {
                         if voice.age >= 0 && voice.age < voice.length {
                             let t = voice.age as f32 / RATE;
-                            let env = (1. - (-t * 400.).exp()) * (-t * 18.).exp();
+                            let decay = if voice.sweep < 0. { 4.5 } else { 18. };
+                            let env = (1. - (-t * 400.).exp()) * (-t * decay).exp();
                             let v = voice.gain * env * tone(voice.phase);
                             l += v * (0.5 - voice.pan);
                             r += v * (0.5 + voice.pan);
-                            voice.phase = (voice.phase + TAU * voice.hz / RATE) % TAU;
+                            voice.phase = (voice.phase
+                                + TAU
+                                    * voice.hz
+                                    * (1. + voice.sweep * voice.age as f32 / voice.length as f32)
+                                    / RATE)
+                                % TAU;
                         }
                         voice.age += 1;
                     }

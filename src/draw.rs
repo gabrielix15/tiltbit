@@ -183,6 +183,16 @@ impl Canvas {
             }
         }
     }
+    pub fn veil(&mut self, col: Color, alpha: f32) {
+        for p in &mut self.pixels {
+            let mix = |shift: u32| -> u32 {
+                let a = ((*p >> shift) & 255) as f32;
+                let b = ((col >> shift) & 255) as f32;
+                (a + (b - a) * alpha.clamp(0., 1.)) as u32
+            };
+            *p = rgb(mix(16), mix(8), mix(0));
+        }
+    }
     /// Soft elliptical light or shadow in screen space.
     pub fn glow(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, col: Color, alpha: f32) {
         if rx <= 0. || ry <= 0. {

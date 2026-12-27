@@ -1,12 +1,45 @@
 use crate::draw::*;
 use std::f32::consts::FRAC_PI_2;
 use std::sync::OnceLock;
-pub const START: (i32, i32) = (2, 20);
-pub const EXIT: (i32, i32) = (40, 6);
-pub const GEMS: [(i32, i32); 5] = [(5, 19), (16, 21), (18, 11), (25, 7), (39, 8)];
+#[derive(Clone, Copy)]
+pub struct LevelSpec {
+    pub start: (i32, i32),
+    pub exit: (i32, i32),
+    pub gems: [(i32, i32); 5],
+    pub pads: [(i32, i32); 4],
+    pub checkpoints: [(i32, i32); 4],
+}
+const SPECS: [LevelSpec; 2] = [
+    LevelSpec {
+        start: (2, 20),
+        exit: (40, 6),
+        gems: [(5, 19), (16, 21), (18, 11), (25, 7), (39, 8)],
+        pads: [(6, 21), (19, 18), (27, 7), (38, 6)],
+        checkpoints: [(2, 20), (16, 20), (20, 7), (38, 6)],
+    },
+    LevelSpec {
+        start: (2, 14),
+        exit: (42, 14),
+        gems: [(7, 16), (18, 15), (21, 12), (30, 12), (41, 15)],
+        pads: [(6, 16), (19, 16), (31, 16), (40, 16)],
+        checkpoints: [(2, 14), (18, 14), (31, 14), (40, 14)],
+    },
+];
+thread_local! {static ACTIVE:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};}
+pub fn set_level(n: usize) {
+    ACTIVE.with(|v| v.set(n.min(1)));
+}
+pub fn level_index() -> usize {
+    ACTIVE.with(|v| v.get())
+}
+pub fn spec() -> LevelSpec {
+    SPECS[level_index()]
+}
+pub const MORROW: (i32, i32) = (9, 13);
+pub const MORSEL: (i32, i32) = (5, 14);
 const WIDTH: usize = 44;
 const HEIGHT: usize = 26;
-fn level() -> &'static [i8; WIDTH * HEIGHT] {
+fn level_one() -> &'static [i8; WIDTH * HEIGHT] {
     static LEVEL: OnceLock<[i8; WIDTH * HEIGHT]> = OnceLock::new();
     LEVEL.get_or_init(|| {
         let mut a = [-1; WIDTH * HEIGHT];
@@ -48,11 +81,51 @@ fn level() -> &'static [i8; WIDTH * HEIGHT] {
         a
     })
 }
+fn level_two() -> &'static [i8; WIDTH * HEIGHT] {
+    static LEVEL: OnceLock<[i8; WIDTH * HEIGHT]> = OnceLock::new();
+    LEVEL.get_or_init(|| {
+        let mut a = [-1; WIDTH * HEIGHT];
+        let mut rect = |x0: usize, z0: usize, x1: usize, z1: usize, h: i8| {
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    a[z * WIDTH + x] = h;
+                }
+            }
+        };
+        rect(1, 11, 10, 17, 0);
+        rect(11, 14, 15, 14, 0);
+        rect(16, 11, 22, 17, 4);
+        rect(23, 14, 28, 14, 4);
+        rect(29, 10, 34, 18, 6);
+        rect(35, 14, 38, 14, 6);
+        rect(39, 11, 42, 17, 6);
+        a[14 * WIDTH + 25] = -1;
+        a[14 * WIDTH + 36] = -1;
+        for (x, z) in [
+            (1, 11),
+            (1, 17),
+            (10, 11),
+            (10, 17),
+            (16, 11),
+            (22, 17),
+            (29, 10),
+            (34, 18),
+            (42, 11),
+        ] {
+            a[z * WIDTH + x] = -1;
+        }
+        a
+    })
+}
 pub fn tile(x: i32, z: i32) -> Option<f32> {
     if x < 0 || z < 0 || x >= WIDTH as i32 || z >= HEIGHT as i32 {
         return None;
     }
-    let h = level()[z as usize * WIDTH + x as usize];
+    let h = (if level_index() == 0 {
+        level_one()
+    } else {
+        level_two()
+    })[z as usize * WIDTH + x as usize];
     if h < 0 {
         None
     } else {
@@ -60,6 +133,21 @@ pub fn tile(x: i32, z: i32) -> Option<f32> {
     }
 }
 pub fn district(x: i32, z: i32) -> &'static str {
+    if level_index() == 1 {
+        return if x >= 39 {
+            "SILENT BEACON"
+        } else if x >= 29 {
+            "UPPER SPINE"
+        } else if x >= 23 {
+            "BROKEN SPAN"
+        } else if x >= 16 {
+            "TALL WALL COURT"
+        } else if x >= 11 {
+            "MORROW PASSAGE"
+        } else {
+            "ECHO TERRACE"
+        };
+    }
     if x >= 37 {
         "BEACON TERRACE"
     } else if x >= 30 {
@@ -92,11 +180,17 @@ pub fn traverse(pos: (i32, i32), dir: (i32, i32), balance: bool, energy: f32) ->
         return None;
     }
     let h = tile(x, z)?;
+    if level_index() == 1 && (x + dx, z + dz) == MORROW {
+        return None;
+    }
     let next = tile(x + dx, z + dz);
     let (distance, nh, cost) = match next {
         Some(nh) if (nh - h).abs() <= 1. => (1, nh, 0.),
-        Some(nh) if balance && nh - h == 2. => (1, nh, 0.38),
+        Some(nh) if balance && nh - h > 1. => (1, nh, 0.),
         None if balance => {
+            if level_index() == 1 && (x + 2 * dx, z + 2 * dz) == MORROW {
+                return None;
+            }
             let nh = tile(x + 2 * dx, z + 2 * dz)?;
             if (nh - h).abs() > 1. {
                 return None;
@@ -116,7 +210,6 @@ pub fn traverse(pos: (i32, i32), dir: (i32, i32), balance: bool, energy: f32) ->
         cost,
     })
 }
-pub const PADS: [(i32, i32); 4] = [(6, 21), (19, 18), (27, 7), (38, 6)];
 /// Surge rolls three adjacent, level cells. It cannot cross gaps or walls.
 pub fn surge(pos: (i32, i32), dir: (i32, i32), energy: f32) -> Option<Traverse> {
     let (dx, dz) = dir;
@@ -125,7 +218,9 @@ pub fn surge(pos: (i32, i32), dir: (i32, i32), energy: f32) -> Option<Traverse> 
     }
     let h = tile(pos.0, pos.1)?;
     for n in 1..=3 {
-        if tile(pos.0 + dx * n, pos.1 + dz * n)? != h {
+        if (level_index() == 1 && (pos.0 + dx * n, pos.1 + dz * n) == MORROW)
+            || tile(pos.0 + dx * n, pos.1 + dz * n)? != h
+        {
             return None;
         }
     }
@@ -142,7 +237,7 @@ pub fn can_lean(pos: (i32, i32), dir: (i32, i32)) -> bool {
     let (dx, dz) = dir;
     match (tile(x, z), tile(x + dx, z + dz)) {
         (Some(_), None) => true,
-        (Some(h), Some(nh)) if nh - h == 2. => true,
+        (Some(h), Some(nh)) if nh - h > 1. => true,
         _ => false,
     }
 }
@@ -234,6 +329,18 @@ fn clip(mut p: Vec<(f32, f32)>, axis: usize, bound: f32, greater: bool) -> Vec<(
         a = b;
     }
     result
+}
+fn scaled_vertices(x: f32, z: f32, h: f32, roll: Option<(i32, i32, f32)>, size: f32) -> [V; 8] {
+    let mut vs = cube_vertices(x, z, h, roll);
+    let cx = vs.iter().map(|v| v.x).sum::<f32>() / 8.;
+    let cz = vs.iter().map(|v| v.z).sum::<f32>() / 8.;
+    let bottom = vs.iter().map(|v| v.y).fold(f32::INFINITY, f32::min);
+    for v in &mut vs {
+        v.x = cx + (v.x - cx) * size;
+        v.z = cz + (v.z - cz) * size;
+        v.y = bottom + (v.y - bottom) * size;
+    }
+    vs
 }
 pub fn visual_center(x: f32, z: f32, h: f32, roll: Option<(i32, i32, f32)>) -> (f32, f32, f32) {
     let vs = cube_vertices(x, z, h, roll);
@@ -474,7 +581,7 @@ impl View {
             .map(|&(x, z)| self.p(v(x, 0.035, z)))
             .collect();
         c.poly_alpha(&pts, 0x10232f, 0.45);
-        self.cube(c, x as f32 + 0.5, z as f32 + 0.5, 0.03, roll);
+        self.cube(c, x as f32 + 0.5, z as f32 + 0.5, 0.03, roll, 1.);
     }
     pub fn scene(
         &self,
@@ -485,6 +592,9 @@ impl View {
         roll: Option<(i32, i32, f32)>,
         t: f32,
         balancing: bool,
+        size: f32,
+        crack: Option<((i32, i32), (i32, i32))>,
+        talked: bool,
     ) {
         let mut cells = Vec::new();
         for z in 0..HEIGHT as i32 {
@@ -505,16 +615,17 @@ impl View {
         for &(x, z, h) in &cells {
             self.block(c, x as f32, z as f32, h);
         }
-        for (i, &(x, z)) in GEMS.iter().enumerate() {
+        for (i, &(x, z)) in spec().gems.iter().enumerate() {
             if !collected[i] && (!preview || x <= 8 && z >= 16) {
                 self.gem(c, x as f32 + 0.5, z as f32 + 0.5, t + i as f32);
             }
         }
-        let (gx, gz) = (EXIT.0 as f32, EXIT.1 as f32);
+        let (gx, gz) = (spec().exit.0 as f32, spec().exit.1 as f32);
         if !preview {
-            self.top(c, gx, gz, 3.035, 0.06, 0x126f6e, Some(AQUA));
-            self.top(c, gx, gz, 3.045, 0.26, 0x55dfcd, Some(0xbaffdf));
-            for &(px, pz) in &PADS {
+            let eh = tile(spec().exit.0, spec().exit.1).unwrap_or(3.);
+            self.top(c, gx, gz, eh + 0.035, 0.06, 0x126f6e, Some(AQUA));
+            self.top(c, gx, gz, eh + 0.045, 0.26, 0x55dfcd, Some(0xbaffdf));
+            for &(px, pz) in &spec().pads {
                 if let Some(h) = tile(px, pz) {
                     self.top(
                         c,
@@ -529,7 +640,12 @@ impl View {
                 }
             }
             // Amber chevrons identify the wall and the three broken spans.
-            for (mx, mz) in [(10., 20.), (18., 14.), (33., 6.), (18., 10.)] {
+            let marks = if level_index() == 0 {
+                [(10., 20.), (18., 14.), (33., 6.), (18., 10.)]
+            } else {
+                [(15., 14.), (24., 14.), (28., 14.), (35., 14.)]
+            };
+            for (mx, mz) in marks {
                 if let Some(h) = tile(mx as i32, mz as i32) {
                     self.top(c, mx, mz, h + 0.026, 0.24, 0xc28b52, Some(0xffcf83));
                     self.line(
@@ -541,19 +657,158 @@ impl View {
                 }
             }
         }
+        if level_index() == 1 {
+            self.morrow(c, t, talked);
+            if size >= 0.999 {
+                self.solid(
+                    c,
+                    MORSEL.0 as f32 + 0.5,
+                    0.02,
+                    MORSEL.1 as f32 + 0.5,
+                    0.42,
+                    0x63daca,
+                );
+            }
+        }
+        if let Some(((cx, cz), (dx, dz))) = crack {
+            if let Some(h) = tile(cx, cz) {
+                let x = cx as f32 + 0.5 + dx as f32 * 0.26;
+                let z = cz as f32 + 0.5 + dz as f32 * 0.26;
+                let y = h + 0.035;
+                for (a, b) in [
+                    ((0., 0.), (0.13, 0.12)),
+                    ((0.13, 0.12), (0.08, 0.30)),
+                    ((0., 0.), (-0.20, 0.10)),
+                    ((-0.20, 0.10), (-0.30, 0.04)),
+                    ((0., 0.), (0.10, -0.23)),
+                ] {
+                    self.line(
+                        c,
+                        V::new(x + a.0, y, z + a.1),
+                        V::new(x + b.0, y, z + b.1),
+                        0x233d48,
+                    );
+                }
+            }
+        }
         let (x, z, h) = pos;
-        let vs = cube_vertices(x, z, h, roll);
+        if level_index() == 1 && size < 0.999 && size > 0.651 {
+            let phase = (1. - size) / 0.35;
+            for i in 0..6 {
+                let a = phase * 8. + i as f32 * std::f32::consts::TAU / 6.;
+                self.solid(
+                    c,
+                    x + a.cos() * 0.55 * (1. - phase),
+                    h + 0.2 + phase * 0.9,
+                    z + a.sin() * 0.55 * (1. - phase),
+                    0.07 * (1. - phase),
+                    AQUA,
+                );
+            }
+        }
+        let vs = scaled_vertices(x, z, h, roll, size);
         self.shadow(c, &vs, preview);
         if balancing {
-            let p = self.p(V::new(x, h + 0.04, z));
-            c.glow(p.0, p.1, self.s * 0.9, self.s * 0.42, AQUA, 0.5);
+            if let Some(ground) = tile(x.floor() as i32, z.floor() as i32) {
+                if (ground - h).abs() < 0.05 {
+                    let ix = x.floor();
+                    let iz = z.floor();
+                    let y = ground + 0.04;
+                    let pts = [
+                        V::new(ix + 0.08, y, iz + 0.08),
+                        V::new(ix + 0.92, y, iz + 0.08),
+                        V::new(ix + 0.92, y, iz + 0.92),
+                        V::new(ix + 0.08, y, iz + 0.92),
+                    ]
+                    .map(|v| self.p(v));
+                    c.outline(&pts, AQUA);
+                }
+            }
         }
-        self.cube(c, x, z, h, roll);
+        self.cube(c, x, z, h, roll, size);
         // Higher foreground shelves can occlude the moving block.
         for &(tx, tz, th) in &cells {
             if th > h + 0.25 && tx as f32 + tz as f32 + 1. > x + z + 0.4 {
                 self.block(c, tx as f32, tz as f32, th);
             }
+        }
+    }
+    fn solid(&self, c: &mut Canvas, x: f32, y: f32, z: f32, size: f32, col: Color) {
+        let r = size * 0.5;
+        let a = x - r;
+        let b = x + r;
+        let d = z - r;
+        let e = z + r;
+        let top = y + size;
+        self.poly(
+            c,
+            &[
+                V::new(a, top, e),
+                V::new(b, top, e),
+                V::new(b, y, e),
+                V::new(a, y, e),
+            ],
+            shade(col, 0.72),
+            Some(shade(col, 0.5)),
+        );
+        self.poly(
+            c,
+            &[
+                V::new(b, top, d),
+                V::new(b, top, e),
+                V::new(b, y, e),
+                V::new(b, y, d),
+            ],
+            shade(col, 0.88),
+            Some(shade(col, 0.5)),
+        );
+        self.poly(
+            c,
+            &[
+                V::new(a, top, d),
+                V::new(b, top, d),
+                V::new(b, top, e),
+                V::new(a, top, e),
+            ],
+            col,
+            Some(shade(col, 0.6)),
+        );
+    }
+    fn morrow(&self, c: &mut Canvas, t: f32, talked: bool) {
+        let x = MORROW.0 as f32 + 0.5;
+        let z = MORROW.1 as f32 + 0.5;
+        let h = tile(MORROW.0, MORROW.1).unwrap_or(0.);
+        self.solid(c, x, h + 0.02, z, 0.92, 0xbca3d5);
+        let front = z + 0.462;
+        for ex in [x - 0.21, x + 0.13] {
+            self.poly(
+                c,
+                &[
+                    V::new(ex, h + 0.58, front),
+                    V::new(ex + 0.08, h + 0.58, front),
+                    V::new(ex + 0.08, h + 0.70, front),
+                    V::new(ex, h + 0.70, front),
+                ],
+                0x302640,
+                None,
+            );
+        }
+        self.line(
+            c,
+            V::new(x - 0.13, h + 0.39, front),
+            V::new(x, h + 0.34, front),
+            0x302640,
+        );
+        self.line(
+            c,
+            V::new(x, h + 0.34, front),
+            V::new(x + 0.14, h + 0.42, front),
+            0x302640,
+        );
+        if !talked {
+            let p = self.p(V::new(x, h + 1.35 + (t * 2.).sin() * 0.06, z));
+            c.rect(p.0 as i32 - 9, p.1 as i32 - 10, 18, 18, 0x4c3b63);
+            c.text("?", p.0 as i32 - 3, p.1 as i32 - 9, 1, WHITE);
         }
     }
     fn shadow(&self, c: &mut Canvas, vs: &[V; 8], preview: bool) {
@@ -630,8 +885,16 @@ impl View {
             self.poly(c, &[bot, ring[i], ring[(i + 1) % 4]], 0xce7845, None);
         }
     }
-    fn cube(&self, c: &mut Canvas, x: f32, z: f32, h: f32, roll: Option<(i32, i32, f32)>) {
-        let vs = cube_vertices(x, z, h, roll);
+    fn cube(
+        &self,
+        c: &mut Canvas,
+        x: f32,
+        z: f32,
+        h: f32,
+        roll: Option<(i32, i32, f32)>,
+        size: f32,
+    ) {
+        let vs = scaled_vertices(x, z, h, roll, size);
         let faces = [
             ([0, 1, 3, 2], 0xe88642),
             ([4, 6, 7, 5], 0xffad59),

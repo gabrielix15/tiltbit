@@ -2,16 +2,21 @@
 
 An original isometric rolling-block puzzle for Linux PCs, inspired by the broad spatial puzzle genre and EDGE by Mobigame. Tiltbit uses its own level layout, visual design, sound synthesis, and interface.
 
-## First level
+## Levels
 
-Explore a larger route through the Arrival Terrace, Broken Causeway, Lower Court, Narrow Passage, Wall Court, High Causeway, and Beacon Terrace. Collect all five amber shards and reach the teal exit.
+Choose a route from the main menu. First Light introduces the terraces, gaps, and walls. Echo Terrace adds taller walls, a strange block named Morrow, and a collectible that shrinks the player. Collect all five amber shards and reach the teal exit in each level.
+
+Falling returns you to the last hidden checkpoint. Checkpoints activate as you pass through certain areas and have no ground markers. A brief crack appears where you slipped. Collected shards and the size change survive a fall.
 
 ## Controls
 
 | Action | Key |
 | --- | --- |
 | Roll on the grid | WASD or arrow keys |
-| Balance | Hold Shift while moving |
+| Balance / climb | Hold Shift and move toward a wall or gap |
+| Talk | Y near Morrow in Echo Terrace |
+| Advance dialogue | Enter, Space, or Y |
+| Close dialogue | Esc |
 | Surge | Space, in the last movement direction |
 | Fullscreen | F11 |
 | Route overview | Tab |
@@ -21,7 +26,7 @@ Explore a larger route through the Arrival Terrace, Broken Causeway, Lower Court
 | Navigate menus | Up / down |
 | Select | Enter / Space |
 
-Direction keys follow the level's grid axes in the isometric view. Hold Shift and move toward a one-cell gap to cross it, or toward a two-unit wall to climb it. These moves consume balance charge. Release Shift to recharge. Holding Shift toward an exposed edge also leans the block. The overview shows the full route and remaining shards.
+Direction keys follow the level's grid axes in the isometric view. Hold Shift and move toward a one-cell gap to cross it. Gap crossings consume charge. Hold Shift against a wall to climb it. Wall climbs work at any height and require holding Shift until the lip. After shrinking, keep the direction held during the climb as well. Release Shift to recharge. Holding Shift toward an exposed edge also leans the block. The overview shows the full route and remaining shards.
 
 Surge rolls three consecutive flat tiles in the facing direction and costs charge. Teal recharge pads restore charge quickly while occupied. Surge cannot cross gaps or walls. Menu buttons also support the mouse.
 
