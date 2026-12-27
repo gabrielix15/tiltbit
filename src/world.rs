@@ -116,6 +116,27 @@ pub fn traverse(pos: (i32, i32), dir: (i32, i32), balance: bool, energy: f32) ->
         cost,
     })
 }
+pub const PADS: [(i32, i32); 4] = [(6, 21), (19, 18), (27, 7), (38, 6)];
+/// Surge rolls three adjacent, level cells. It cannot cross gaps or walls.
+pub fn surge(pos: (i32, i32), dir: (i32, i32), energy: f32) -> Option<Traverse> {
+    let (dx, dz) = dir;
+    if dx.abs() + dz.abs() != 1 || energy < 0.45 {
+        return None;
+    }
+    let h = tile(pos.0, pos.1)?;
+    for n in 1..=3 {
+        if tile(pos.0 + dx * n, pos.1 + dz * n)? != h {
+            return None;
+        }
+    }
+    Some(Traverse {
+        dx,
+        dz,
+        distance: 3,
+        dh: 0.,
+        cost: 0.45,
+    })
+}
 pub fn can_lean(pos: (i32, i32), dir: (i32, i32)) -> bool {
     let (x, z) = pos;
     let (dx, dz) = dir;
@@ -135,6 +156,92 @@ impl V {
     fn new(x: f32, y: f32, z: f32) -> Self {
         Self { x, y, z }
     }
+}
+fn cube_vertices(x: f32, z: f32, h: f32, roll: Option<(i32, i32, f32)>) -> [V; 8] {
+    let mut vs = [V::new(0., 0., 0.); 8];
+    for i in 0..8 {
+        let mut v = V::new(
+            x + if i & 1 != 0 { 0.5 } else { -0.5 },
+            h + if i & 2 != 0 { 1. } else { 0. },
+            z + if i & 4 != 0 { 0.5 } else { -0.5 },
+        );
+        if let Some((dx, dz, p)) = roll {
+            let (dx, dz) = (dx as f32, dz as f32);
+            // Position passed in is the starting cell center during a roll.
+            let pivot = V::new(x + dx * 0.5, h, z + dz * 0.5);
+            let u = (v.x - pivot.x) * dx + (v.z - pivot.z) * dz;
+            let yy = v.y - h;
+            let a = p * FRAC_PI_2;
+            let new_u = u * a.cos() + yy * a.sin();
+            let new_y = -u * a.sin() + yy * a.cos();
+            v.x += (new_u - u) * dx;
+            v.z += (new_u - u) * dz;
+            v.y = pivot.y + new_y;
+        }
+        vs[i] = v;
+    }
+    vs
+}
+// Convex hull in the horizontal plane, used for the light projection.
+fn hull(mut p: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    p.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    p.dedup_by(|a, b| (a.0 - b.0).abs() < 0.0001 && (a.1 - b.1).abs() < 0.0001);
+    if p.len() < 3 {
+        return p;
+    }
+    let cross = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
+        (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+    };
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    for &v in &p {
+        while out.len() >= 2 && cross(out[out.len() - 2], out[out.len() - 1], v) <= 0. {
+            out.pop();
+        }
+        out.push(v);
+    }
+    let lower = out.len();
+    for &v in p.iter().rev().skip(1) {
+        while out.len() > lower && cross(out[out.len() - 2], out[out.len() - 1], v) <= 0. {
+            out.pop();
+        }
+        out.push(v);
+    }
+    out.pop();
+    out
+}
+fn clip(mut p: Vec<(f32, f32)>, axis: usize, bound: f32, greater: bool) -> Vec<(f32, f32)> {
+    if p.is_empty() {
+        return p;
+    }
+    let coord = |v: (f32, f32)| if axis == 0 { v.0 } else { v.1 };
+    let inside = |v| {
+        if greater {
+            coord(v) >= bound
+        } else {
+            coord(v) <= bound
+        }
+    };
+    let mut result = Vec::new();
+    let mut a = *p.last().unwrap();
+    for b in p.drain(..) {
+        if inside(a) != inside(b) {
+            let t = (bound - coord(a)) / (coord(b) - coord(a));
+            result.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+        }
+        if inside(b) {
+            result.push(b);
+        }
+        a = b;
+    }
+    result
+}
+pub fn visual_center(x: f32, z: f32, h: f32, roll: Option<(i32, i32, f32)>) -> (f32, f32, f32) {
+    let vs = cube_vertices(x, z, h, roll);
+    (
+        vs.iter().map(|v| v.x).sum::<f32>() / 8.,
+        vs.iter().map(|v| v.z).sum::<f32>() / 8.,
+        vs.iter().map(|v| v.y).sum::<f32>() / 8. - 0.5,
+    )
 }
 pub struct View {
     cx: f32,
@@ -276,6 +383,99 @@ impl View {
             c.rect(p.0 as i32, p.1 as i32, 2, 2, 0x537d82);
         }
     }
+    /// An independent kinetic sculpture for the title screen.
+    pub fn showcase(&self, c: &mut Canvas, t: f32) {
+        let v = V::new;
+        self.poly(
+            c,
+            &[
+                v(0., 0., 4.),
+                v(4., 0., 4.),
+                v(4., -0.8, 4.),
+                v(0., -0.8, 4.),
+            ],
+            0x214052,
+            Some(0x102838),
+        );
+        self.poly(
+            c,
+            &[
+                v(4., 0., 0.),
+                v(4., 0., 4.),
+                v(4., -0.8, 4.),
+                v(4., -0.8, 0.),
+            ],
+            0x315367,
+            Some(0x102838),
+        );
+        self.line(c, v(0., -0.56, 4.), v(4., -0.56, 4.), AQUA);
+        self.line(c, v(4., -0.56, 0.), v(4., -0.56, 4.), 0x397d82);
+        for sum in 0..=6 {
+            for x in 0..4 {
+                let z = sum - x;
+                if !(0..4).contains(&z) {
+                    continue;
+                }
+                let (x, z) = (x as f32, z as f32);
+                self.top(c, x, z, 0., 0., 0x385c67, Some(0x193b48));
+                self.top(
+                    c,
+                    x,
+                    z,
+                    0.015,
+                    0.045,
+                    if (x as i32 + z as i32) % 2 == 0 {
+                        0x83b4ae
+                    } else {
+                        0x75a5a4
+                    },
+                    None,
+                );
+                self.line(
+                    c,
+                    v(x + 0.12, 0.025, z + 0.12),
+                    v(x + 0.88, 0.025, z + 0.12),
+                    0xb2d4c4,
+                );
+            }
+        }
+        let path = [
+            (0, 0),
+            (1, 0),
+            (2, 0),
+            (3, 0),
+            (3, 1),
+            (3, 2),
+            (3, 3),
+            (2, 3),
+            (1, 3),
+            (0, 3),
+            (0, 2),
+            (0, 1),
+        ];
+        let phase = t / 0.75;
+        let n = phase.floor() as usize % path.len();
+        let p = phase.fract();
+        let (x, z) = path[n];
+        let (nx, nz) = path[(n + 1) % path.len()];
+        let roll = Some((nx - x, nz - z, p));
+        let vs = cube_vertices(x as f32 + 0.5, z as f32 + 0.5, 0.03, roll);
+        let mut shadow = hull(
+            vs.iter()
+                .map(|q| (q.x + q.y * 0.22, q.z + q.y * 0.30))
+                .collect(),
+        );
+        for (axis, bound, greater) in [(0, 0., true), (0, 4., false), (1, 0., true), (1, 4., false)]
+        {
+            shadow = clip(shadow, axis, bound, greater);
+        }
+        let pts: Vec<_> = shadow
+            .iter()
+            .map(|&(x, z)| self.p(v(x, 0.035, z)))
+            .collect();
+        c.poly_alpha(&pts, 0x10232f, 0.45);
+        self.cube(c, x as f32 + 0.5, z as f32 + 0.5, 0.03, roll);
+    }
     pub fn scene(
         &self,
         c: &mut Canvas,
@@ -314,6 +514,20 @@ impl View {
         if !preview {
             self.top(c, gx, gz, 3.035, 0.06, 0x126f6e, Some(AQUA));
             self.top(c, gx, gz, 3.045, 0.26, 0x55dfcd, Some(0xbaffdf));
+            for &(px, pz) in &PADS {
+                if let Some(h) = tile(px, pz) {
+                    self.top(
+                        c,
+                        px as f32,
+                        pz as f32,
+                        h + 0.03,
+                        0.12,
+                        0x236b70,
+                        Some(AQUA),
+                    );
+                    self.top(c, px as f32, pz as f32, h + 0.04, 0.32, 0x66daca, None);
+                }
+            }
             // Amber chevrons identify the wall and the three broken spans.
             for (mx, mz) in [(10., 20.), (18., 14.), (33., 6.), (18., 10.)] {
                 if let Some(h) = tile(mx as i32, mz as i32) {
@@ -328,21 +542,68 @@ impl View {
             }
         }
         let (x, z, h) = pos;
-        let ground = tile(x.floor() as i32, z.floor() as i32).unwrap_or(h);
-        let shadow = self.p(V::new(x + 0.12, ground + 0.035, z + 0.12));
-        c.glow(
-            shadow.0,
-            shadow.1,
-            self.s * 0.72,
-            self.s * 0.32,
-            0x102530,
-            0.72,
-        );
+        let vs = cube_vertices(x, z, h, roll);
+        self.shadow(c, &vs, preview);
         if balancing {
-            let p = self.p(V::new(x, ground + 0.05, z));
-            c.glow(p.0, p.1, self.s * 0.9, self.s * 0.42, AQUA, 0.65);
+            let p = self.p(V::new(x, h + 0.04, z));
+            c.glow(p.0, p.1, self.s * 0.9, self.s * 0.42, AQUA, 0.5);
         }
         self.cube(c, x, z, h, roll);
+        // Higher foreground shelves can occlude the moving block.
+        for &(tx, tz, th) in &cells {
+            if th > h + 0.25 && tx as f32 + tz as f32 + 1. > x + z + 0.4 {
+                self.block(c, tx as f32, tz as f32, th);
+            }
+        }
+    }
+    fn shadow(&self, c: &mut Canvas, vs: &[V; 8], preview: bool) {
+        let minx = vs.iter().map(|v| v.x).fold(f32::INFINITY, f32::min).floor() as i32 - 1;
+        let maxx = vs
+            .iter()
+            .map(|v| v.x)
+            .fold(f32::NEG_INFINITY, f32::max)
+            .ceil() as i32
+            + 1;
+        let minz = vs.iter().map(|v| v.z).fold(f32::INFINITY, f32::min).floor() as i32 - 1;
+        let maxz = vs
+            .iter()
+            .map(|v| v.z)
+            .fold(f32::NEG_INFINITY, f32::max)
+            .ceil() as i32
+            + 1;
+        for z in minz..=maxz {
+            for x in minx..=maxx {
+                let Some(h) = tile(x, z) else { continue };
+                if preview && (x > 8 || z < 16) {
+                    continue;
+                }
+                if vs.iter().all(|v| v.y < h + 0.01) {
+                    continue;
+                }
+                let projected = hull(
+                    vs.iter()
+                        .map(|v| {
+                            let d = (v.y - h).max(0.);
+                            (v.x + 0.22 * d, v.z + 0.30 * d)
+                        })
+                        .collect(),
+                );
+                let mut poly = projected;
+                for (axis, bound, greater) in [
+                    (0, x as f32, true),
+                    (0, x as f32 + 1., false),
+                    (1, z as f32, true),
+                    (1, z as f32 + 1., false),
+                ] {
+                    poly = clip(poly, axis, bound, greater);
+                }
+                let pts: Vec<_> = poly
+                    .iter()
+                    .map(|&(u, v)| self.p(V::new(u, h + 0.026, v)))
+                    .collect();
+                c.poly_alpha(&pts, 0x10232f, 0.38);
+            }
+        }
     }
     fn gem(&self, c: &mut Canvas, x: f32, z: f32, t: f32) {
         let y = tile(x as i32, z as i32).unwrap_or(0.) + 0.42 + 0.09 * (t * 2.).sin();
@@ -370,28 +631,7 @@ impl View {
         }
     }
     fn cube(&self, c: &mut Canvas, x: f32, z: f32, h: f32, roll: Option<(i32, i32, f32)>) {
-        let mut vs = [V::new(0., 0., 0.); 8];
-        for i in 0..8 {
-            let mut v = V::new(
-                x + if i & 1 != 0 { 0.5 } else { -0.5 },
-                h + if i & 2 != 0 { 1. } else { 0. },
-                z + if i & 4 != 0 { 0.5 } else { -0.5 },
-            );
-            if let Some((dx, dz, p)) = roll {
-                let (dx, dz) = (dx as f32, dz as f32);
-                // Position passed in is the starting cell center during a roll.
-                let pivot = V::new(x + dx * 0.5, h, z + dz * 0.5);
-                let u = (v.x - pivot.x) * dx + (v.z - pivot.z) * dz;
-                let yy = v.y - h;
-                let a = p * FRAC_PI_2;
-                let new_u = u * a.cos() + yy * a.sin();
-                let new_y = -u * a.sin() + yy * a.cos();
-                v.x += (new_u - u) * dx;
-                v.z += (new_u - u) * dz;
-                v.y = pivot.y + new_y;
-            }
-            vs[i] = v;
-        }
+        let vs = cube_vertices(x, z, h, roll);
         let faces = [
             ([0, 1, 3, 2], 0xe88642),
             ([4, 6, 7, 5], 0xffad59),
@@ -411,14 +651,23 @@ impl View {
             })
             .collect();
         fs.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, ids, col) in fs {
+        for (_, ids, _col) in fs {
             let face = ids.map(|i| vs[i]);
-            self.poly(c, &face, col, Some(0x9e542e));
             let center = V::new(
                 face.iter().map(|v| v.x).sum::<f32>() / 4.,
                 face.iter().map(|v| v.y).sum::<f32>() / 4.,
                 face.iter().map(|v| v.z).sum::<f32>() / 4.,
             );
+            let body = V::new(
+                vs.iter().map(|v| v.x).sum::<f32>() / 8.,
+                vs.iter().map(|v| v.y).sum::<f32>() / 8.,
+                vs.iter().map(|v| v.z).sum::<f32>() / 8.,
+            );
+            let normal = (center.x - body.x, center.y - body.y, center.z - body.z);
+            let light = (0.72 + 0.42 * (-0.40 * normal.0 + 0.85 * normal.1 + 0.34 * normal.2))
+                .clamp(0.52, 1.15);
+            let col = shade(0xffad59, light);
+            self.poly(c, &face, col, Some(0x9e542e));
             let inset = face.map(|v| {
                 V::new(
                     center.x + (v.x - center.x) * 0.76,
@@ -426,9 +675,68 @@ impl View {
                     center.z + (v.z - center.z) * 0.76,
                 )
             });
-            let pts = inset.map(|v| self.p(v));
-            c.outline(&pts, shade(col, 0.78));
-            self.line(c, inset[0], inset[1], 0xffdd9b);
+            // Recessed ceramic panel and a symmetric stamped diamond on every face.
+            self.poly(c, &inset, shade(col, 0.94), Some(shade(col, 0.70)));
+            self.line(c, inset[0], inset[1], shade(col, 1.24));
+            let mid = |a: V, b: V| V::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5);
+            let diamond = [
+                mid(inset[0], inset[1]),
+                mid(inset[1], inset[2]),
+                mid(inset[2], inset[3]),
+                mid(inset[3], inset[0]),
+            ]
+            .map(|v| {
+                V::new(
+                    center.x + (v.x - center.x) * 0.50,
+                    center.y + (v.y - center.y) * 0.50,
+                    center.z + (v.z - center.z) * 0.50,
+                )
+            });
+            self.poly(c, &diamond, shade(col, 1.05), Some(shade(col, 0.78)));
+            for v in inset {
+                let p = self.p(V::new(
+                    center.x + (v.x - center.x) * 0.82,
+                    center.y + (v.y - center.y) * 0.82,
+                    center.z + (v.z - center.z) * 0.82,
+                ));
+                c.rect(p.0 as i32, p.1 as i32, 2, 2, shade(col, 0.64));
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn roll_endpoints_match_grid_centers() {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let a = visual_center(2.5, 20.5, 0., Some((dx, dz, 0.)));
+            let b = visual_center(2.5, 20.5, 0., Some((dx, dz, 1.)));
+            assert!((a.0 - 2.5).abs() < 0.0001 && (a.1 - 20.5).abs() < 0.0001);
+            assert!((b.0 - 2.5 - dx as f32).abs() < 0.0001);
+            assert!((b.1 - 20.5 - dz as f32).abs() < 0.0001 && b.2.abs() < 0.0001);
+        }
+    }
+    #[test]
+    fn shadow_polygon_stays_within_tile() {
+        let vs = cube_vertices(2.5, 20.5, 0., Some((1, 0, 0.5)));
+        let mut p = hull(
+            vs.iter()
+                .map(|v| (v.x + v.y * 0.22, v.z + v.y * 0.30))
+                .collect(),
+        );
+        for (axis, bound, greater) in [
+            (0, 2., true),
+            (0, 3., false),
+            (1, 20., true),
+            (1, 21., false),
+        ] {
+            p = clip(p, axis, bound, greater);
+        }
+        assert!(p.len() >= 3);
+        assert!(p
+            .iter()
+            .all(|&(x, z)| x >= 2. - 0.0001 && x <= 3.0001 && z >= 19.9999 && z <= 21.0001));
     }
 }

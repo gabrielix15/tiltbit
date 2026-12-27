@@ -12,6 +12,8 @@ Explore a larger route through the Arrival Terrace, Broken Causeway, Lower Court
 | --- | --- |
 | Roll on the grid | WASD or arrow keys |
 | Balance | Hold Shift while moving |
+| Surge | Space, in the last movement direction |
+| Fullscreen | F11 |
 | Route overview | Tab |
 | Restart level | R |
 | Pause / resume | Esc |
@@ -21,7 +23,13 @@ Explore a larger route through the Arrival Terrace, Broken Causeway, Lower Court
 
 Direction keys follow the level's grid axes in the isometric view. Hold Shift and move toward a one-cell gap to cross it, or toward a two-unit wall to climb it. These moves consume balance charge. Release Shift to recharge. Holding Shift toward an exposed edge also leans the block. The overview shows the full route and remaining shards.
 
-Menu buttons also support the mouse.
+Surge rolls three consecutive flat tiles in the facing direction and costs charge. Teal recharge pads restore charge quickly while occupied. Surge cannot cross gaps or walls. Menu buttons also support the mouse.
+
+## Presentation and sound
+
+The renderer draws at 1920 × 1200 internally, with a resizable window and desktop fullscreen. Cube shadows are projected from the same animated geometry as the block. The title screen features a separate looping kinetic sculpture.
+
+The original stereo score spans 128 bars at 108 BPM, about 4 minutes 44 seconds before repeating. It includes eight arrangements, synthesized pads, bass, arpeggios, percussion, wind, ambient bells, and stereo delay. The score adapts its intensity between the menu and gameplay.
 
 ## Build from source
 

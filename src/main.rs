@@ -96,13 +96,17 @@ impl Game {
             return;
         }
         if let Some((m, p)) = self.roll {
-            let p = p + dt / 0.23;
+            let p = p + dt / if m.distance == 3 { 0.54 } else { 0.23 };
             if p >= 1. {
                 self.pos.0 += m.dx * m.distance;
                 self.pos.1 += m.dz * m.distance;
                 self.roll = None;
                 for (i, &g) in GEMS.iter().enumerate() {
-                    if self.pos == g && !self.gems[i] {
+                    let passed = self.pos == g
+                        || (m.distance == 3
+                            && (1..=3)
+                                .any(|n| (self.pos.0 - m.dx * n, self.pos.1 - m.dz * n) == g));
+                    if passed && !self.gems[i] {
                         self.gems[i] = true;
                         a.cue(4);
                     }
@@ -124,6 +128,9 @@ impl Game {
                 self.repeat = 0.24;
             }
         }
+        if PADS.contains(&self.pos) && self.roll.is_none() {
+            self.energy = (self.energy + dt * 0.65).min(1.);
+        }
         let leaning = self.balancing && self.roll.is_none() && can_lean(self.pos, self.facing);
         if leaning {
             self.energy = (self.energy - dt * 0.055).max(0.);
@@ -131,6 +138,14 @@ impl Game {
             self.energy = (self.energy + dt * 0.20).min(1.);
         }
         let (x, z, h) = self.position();
+        let rot = self.roll.map(|(m, p)| {
+            if m.distance == 3 {
+                (m.dx, m.dz, (p * 3.).fract())
+            } else {
+                (m.dx, m.dz, p)
+            }
+        });
+        let (x, z, h) = visual_center(x, z, h, rot);
         let k = 1. - (-dt * 5.).exp();
         self.camera.0 += (x + 2.2 - self.camera.0) * k;
         self.camera.1 += (z - 2.2 - self.camera.1) * k;
@@ -140,6 +155,14 @@ impl Game {
         let (x, z) = (self.pos.0, self.pos.1);
         let h = tile(x, z).unwrap_or(0.);
         if let Some((m, p)) = self.roll {
+            if m.distance == 3 {
+                let completed = (p * 3.).floor().min(2.);
+                return (
+                    x as f32 + 0.5 + m.dx as f32 * completed,
+                    z as f32 + 0.5 + m.dz as f32 * completed,
+                    h,
+                );
+            }
             let extra = (m.distance - 1) as f32 * p;
             let lift = if m.cost > 0. {
                 (std::f32::consts::PI * p).sin() * 0.55
@@ -231,6 +254,23 @@ impl Game {
                 self.facing = (dx, dz);
                 self.repeat = 0.24;
                 self.step(dx, dz, a);
+            } else if key == 32 {
+                if self.roll.is_none() {
+                    if let Some(m) = surge(self.pos, self.facing, self.energy) {
+                        if (1..=3).any(|n| (self.pos.0 + m.dx * n, self.pos.1 + m.dz * n) == EXIT)
+                            && self.gems.iter().any(|g| !*g)
+                        {
+                            self.message("COLLECT ALL SHARDS TO EXIT");
+                        } else {
+                            self.energy -= m.cost;
+                            self.roll = Some((m, 0.));
+                            self.moves += 1;
+                            a.cue(5);
+                        }
+                    } else {
+                        self.message("SURGE NEEDS 3 FLAT TILES AND CHARGE");
+                    }
+                }
             } else if key == 9 {
                 self.screen = Screen::Map;
                 self.held = None;
@@ -307,15 +347,9 @@ fn draw(c: &mut Canvas, g: &Game, t: f32, a: &Audio) {
         }
         Screen::Menu => {
             c.orbits(690., 273., t);
-            View::new(690., 280. + (t * 1.5).sin() * 3., 32., 4.5, 20.5).scene(
-                c,
-                [false; 5],
-                true,
-                (2.5, 20.5, 0.),
-                None,
-                t,
-                false,
-            );
+            View::new(690., 285., 53., 2., 2.).showcase(c, t);
+            c.text("KINETIC STUDY / 01", 565, 435, 2, MUTED);
+            c.rect(565, 465, 250, 1, 0x34505a);
             c.rect(36, 55, 26, 3, AQUA);
             c.text("FIELD STUDIES / 01", 36, 76, 2, AQUA);
             c.logo(34, 105, WHITE);
@@ -330,7 +364,7 @@ fn draw(c: &mut Canvas, g: &Game, t: f32, a: &Audio) {
             }
             c.text("ENTER TO SELECT", 36, 430, 2, MUTED);
             c.rect(36, 547, 888, 1, 0x34505a);
-            c.text("TILTBIT / 0.1", 36, 566, 2, MUTED);
+            c.text("TILTBIT / 0.3", 36, 566, 2, MUTED);
             c.text("LINUX EDITION", 758, 566, 2, MUTED);
         }
         Screen::Map => {
@@ -367,7 +401,11 @@ fn draw(c: &mut Canvas, g: &Game, t: f32, a: &Audio) {
         _ => {
             let (x, z, h) = g.position();
             let roll = if let Some((m, p)) = g.roll {
-                Some((m.dx, m.dz, p))
+                Some((
+                    m.dx,
+                    m.dz,
+                    if m.distance == 3 { (p * 3.).fract() } else { p },
+                ))
             } else if g.balancing && g.energy > 0. && can_lean(g.pos, g.facing) {
                 Some((g.facing.0, g.facing.1, 0.5))
             } else {
@@ -395,32 +433,35 @@ fn draw(c: &mut Canvas, g: &Game, t: f32, a: &Audio) {
             c.text(&format!("SHARDS {}/5", count), 594, 19, 2, GOLD);
             c.text(&format!("MOVES {}", g.moves), 788, 19, 2, WHITE);
             c.rect(0, 542, 960, 58, INK);
-            c.text("WASD MOVE", 25, 558, 2, MUTED);
+            c.rect(0, 542, 960, 1, 0x34505a);
+            c.text("WASD MOVE", 25, 548, 2, MUTED);
             c.text(
                 "SHIFT BALANCE",
-                173,
-                558,
+                178,
+                548,
                 2,
                 if g.balancing { AQUA } else { WHITE },
             );
-            c.text("TAB MAP", 625, 550, 1, MUTED);
-            c.text("R RESET / ESC PAUSE", 650, 566, 1, MUTED);
-            c.text("CHARGE", 365, 550, 1, MUTED);
-            c.rect(365, 568, 255, 6, 0x243b45);
+            c.text("SPACE SURGE", 383, 548, 2, WHITE);
+            c.text("TAB MAP", 570, 548, 2, MUTED);
+            c.text("ESC PAUSE", 716, 548, 2, MUTED);
+            c.text("CHARGE", 25, 580, 1, MUTED);
+            c.rect(100, 582, 240, 5, 0x243b45);
             c.rect(
-                365,
-                568,
-                (255. * g.energy) as i32,
-                6,
+                100,
+                582,
+                (240. * g.energy) as i32,
+                5,
                 if g.energy < 0.38 { GOLD } else { AQUA },
             );
             for i in 1..5 {
-                c.rect(365 + i * 51, 568, 2, 6, INK);
+                c.rect(100 + i * 48, 582, 2, 5, INK);
             }
-            if g.notice > 0. {
+            c.text("R RESET / M SOUND / F11 FULLSCREEN", 550, 580, 1, MUTED);
+            if g.screen == Screen::Game && g.notice > 0. {
                 c.rect(235, 486, 490, 38, 0x173b43);
                 c.text(g.hint, 252, 496, 2, AQUA);
-            } else if g.pos == START && g.moves == 0 {
+            } else if g.screen == Screen::Game && g.pos == START && g.moves == 0 {
                 c.rect(205, 486, 550, 38, 0x173b43);
                 c.text("COLLECT SHARDS / HOLD SHIFT AT GAPS", 222, 496, 2, AQUA);
             }
@@ -466,8 +507,8 @@ fn run() -> Result<(), String> {
             b"Tiltbit\0".as_ptr().cast(),
             0x2fff0000,
             0x2fff0000,
-            W as i32,
-            H as i32,
+            1280,
+            800,
             0x24,
         );
         if window.is_null() {
@@ -484,7 +525,7 @@ fn run() -> Result<(), String> {
             return Err(error());
         }
         sdl::SDL_RenderSetLogicalSize(renderer, W as i32, H as i32);
-        let texture = sdl::SDL_CreateTexture(renderer, 0x16362004, 1, W as i32, H as i32);
+        let texture = sdl::SDL_CreateTexture(renderer, 0x16362004, 1, RW as i32, RH as i32);
         if texture.is_null() {
             sdl::SDL_DestroyRenderer(renderer);
             sdl::SDL_DestroyWindow(window);
@@ -501,6 +542,8 @@ fn run() -> Result<(), String> {
         let start = Instant::now();
         let mut prev = start;
         let mut running = true;
+        let mut focused = false;
+        let mut fullscreen = false;
         while running {
             let now = Instant::now();
             let dt = (now - prev).as_secs_f32().min(0.05);
@@ -511,10 +554,33 @@ fn run() -> Result<(), String> {
                 let kind = u32::from_ne_bytes(ev.bytes[0..4].try_into().unwrap());
                 match kind {
                     0x100 => running = false,
+                    0x300
+                        if ev.bytes[13] == 0
+                            && i32::from_ne_bytes(ev.bytes[20..24].try_into().unwrap())
+                                == 1073741892 =>
+                    {
+                        let next = !fullscreen;
+                        if sdl::SDL_SetWindowFullscreen(window, if next { 0x1001 } else { 0 }) == 0
+                        {
+                            fullscreen = next;
+                        }
+                    }
                     0x300 | 0x301 => {
                         if ev.bytes[13] == 0 {
                             let key = i32::from_ne_bytes(ev.bytes[20..24].try_into().unwrap());
                             running = running && game.key(key, kind == 0x300, &mut audio);
+                        }
+                    }
+                    0x200 if ev.bytes[12] == 12 => {
+                        focused = true;
+                    }
+                    0x200 if ev.bytes[12] == 13 && focused && capture.is_none() => {
+                        focused = false;
+                        game.held = None;
+                        game.balancing = false;
+                        if game.screen == Screen::Game {
+                            game.screen = Screen::Pause;
+                            game.selected = 0;
                         }
                     }
                     0x401 if ev.bytes[16] == 1 && game.count() > 0 => {
@@ -546,7 +612,7 @@ fn run() -> Result<(), String> {
             draw(&mut canvas, &game, t, &audio);
             if let Some(ref target) = capture {
                 if (target == "menu" && game.screen == Screen::Menu) || target == "game" {
-                    let mut data = format!("P6\n{} {}\n255\n", W, H).into_bytes();
+                    let mut data = format!("P6\n{} {}\n255\n", RW, RH).into_bytes();
                     for &p in &canvas.pixels {
                         data.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);
                     }
@@ -560,7 +626,7 @@ fn run() -> Result<(), String> {
                 texture,
                 null(),
                 canvas.pixels.as_ptr().cast(),
-                (W * 4) as i32,
+                (RW * 4) as i32,
             );
             sdl::SDL_RenderClear(renderer);
             sdl::SDL_RenderCopy(renderer, texture, null(), null());
@@ -616,5 +682,8 @@ mod tests {
         assert!(traverse((18, 10), (0, -1), false, 1.).is_none());
         assert_eq!(traverse((18, 10), (0, -1), true, 1.).unwrap().dh, 2.);
         assert!(traverse((18, 10), (0, -1), true, 0.1).is_none());
+        assert!(surge((8, 20), (1, 0), 1.).is_none());
+        assert_eq!(surge(START, (1, 0), 1.).unwrap().distance, 3);
+        assert!(surge(START, (1, 0), 0.2).is_none());
     }
 }

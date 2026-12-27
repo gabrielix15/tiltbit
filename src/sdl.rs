@@ -29,6 +29,7 @@ extern "C" {
         flags: u32,
     ) -> Handle;
     pub fn SDL_DestroyWindow(window: Handle);
+    pub fn SDL_SetWindowFullscreen(window: Handle, flags: u32) -> c_int;
     pub fn SDL_CreateRenderer(window: Handle, index: c_int, flags: u32) -> Handle;
     pub fn SDL_DestroyRenderer(renderer: Handle);
     pub fn SDL_RenderSetLogicalSize(renderer: Handle, w: c_int, h: c_int) -> c_int;
