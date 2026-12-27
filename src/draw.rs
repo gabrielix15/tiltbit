@@ -100,7 +100,7 @@ impl Canvas {
             self.line(p[i], p[(i + 1) % p.len()], c);
         }
     }
-    fn blend(&mut self, x: i32, y: i32, c: Color, a: f32) {
+    pub fn blend(&mut self, x: i32, y: i32, c: Color, a: f32) {
         if x < 0 || y < 0 || x >= W as i32 || y >= H as i32 || a <= 0. {
             return;
         }
@@ -111,6 +111,24 @@ impl Canvas {
             (old + (new - old) * a.clamp(0., 1.)) as u32
         };
         *p = rgb(mix(16), mix(8), mix(0));
+    }
+    /// Soft elliptical light or shadow in screen space.
+    pub fn glow(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, col: Color, alpha: f32) {
+        if rx <= 0. || ry <= 0. {
+            return;
+        }
+        let x0 = (cx - rx).floor().max(0.) as i32;
+        let x1 = (cx + rx).ceil().min(W as f32 - 1.) as i32;
+        let y0 = (cy - ry).floor().max(0.) as i32;
+        let y1 = (cy + ry).ceil().min(H as f32 - 1.) as i32;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let d = ((x as f32 - cx) / rx).powi(2) + ((y as f32 - cy) / ry).powi(2);
+                if d < 1. {
+                    self.blend(x, y, col, alpha * (1. - d).powi(2));
+                }
+            }
+        }
     }
     fn mask(&mut self, data: &str, sw: usize, sh: usize, x: i32, y: i32, w: i32, h: i32, c: Color) {
         let bytes = data.as_bytes();

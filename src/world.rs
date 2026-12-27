@@ -1,24 +1,128 @@
 use crate::draw::*;
 use std::f32::consts::FRAC_PI_2;
-pub const MAP: [&str; 8] = [
-    "............",
-    "......0011G.",
-    "......01111.",
-    "...00001111.",
-    "...01110....",
-    ".0001100....",
-    ".S000.......",
-    "............",
-];
-pub const GEMS: [(i32, i32); 3] = [(3, 6), (5, 4), (8, 1)];
+use std::sync::OnceLock;
+pub const START: (i32, i32) = (2, 20);
+pub const EXIT: (i32, i32) = (40, 6);
+pub const GEMS: [(i32, i32); 5] = [(5, 19), (16, 21), (18, 11), (25, 7), (39, 8)];
+const WIDTH: usize = 44;
+const HEIGHT: usize = 26;
+fn level() -> &'static [i8; WIDTH * HEIGHT] {
+    static LEVEL: OnceLock<[i8; WIDTH * HEIGHT]> = OnceLock::new();
+    LEVEL.get_or_init(|| {
+        let mut a = [-1; WIDTH * HEIGHT];
+        let mut rect = |x0: usize, z0: usize, x1: usize, z1: usize, h: i8| {
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    a[z * WIDTH + x] = h;
+                }
+            }
+        };
+        // Arrival terrace, broken causeway, and the lower court.
+        rect(1, 17, 7, 23, 0);
+        rect(8, 20, 13, 20, 0);
+        rect(14, 16, 20, 23, 1);
+        // A narrow passage leads to the two-step wall.
+        rect(18, 10, 18, 15, 1);
+        rect(16, 4, 22, 9, 3);
+        rect(23, 5, 30, 9, 3);
+        rect(31, 6, 36, 6, 3);
+        rect(37, 3, 41, 10, 3);
+        a[20 * WIDTH + 11] = -1;
+        a[13 * WIDTH + 18] = -1;
+        a[6 * WIDTH + 34] = -1;
+        // Chamfer the corners of the broad platforms.
+        for (x, z) in [
+            (1, 17),
+            (1, 23),
+            (7, 17),
+            (7, 23),
+            (14, 16),
+            (20, 23),
+            (16, 4),
+            (22, 4),
+            (41, 3),
+            (41, 10),
+        ] {
+            a[z * WIDTH + x] = -1;
+        }
+        a
+    })
+}
 pub fn tile(x: i32, z: i32) -> Option<f32> {
-    if x < 0 || z < 0 || z >= 8 {
+    if x < 0 || z < 0 || x >= WIDTH as i32 || z >= HEIGHT as i32 {
         return None;
     }
-    match *MAP[z as usize].as_bytes().get(x as usize)? {
-        b'0' | b'S' => Some(0.),
-        b'1' | b'G' => Some(1.),
-        _ => None,
+    let h = level()[z as usize * WIDTH + x as usize];
+    if h < 0 {
+        None
+    } else {
+        Some(h as f32)
+    }
+}
+pub fn district(x: i32, z: i32) -> &'static str {
+    if x >= 37 {
+        "BEACON TERRACE"
+    } else if x >= 30 {
+        "HIGH CAUSEWAY"
+    } else if z <= 9 {
+        "WALL COURT"
+    } else if z <= 15 {
+        "NARROW PASSAGE"
+    } else if x >= 14 {
+        "LOWER COURT"
+    } else if x >= 8 {
+        "BROKEN CAUSEWAY"
+    } else {
+        "ARRIVAL TERRACE"
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Traverse {
+    pub dx: i32,
+    pub dz: i32,
+    pub distance: i32,
+    pub dh: f32,
+    pub cost: f32,
+}
+/// A balanced move can cross one missing cell or climb a two-unit wall.
+pub fn traverse(pos: (i32, i32), dir: (i32, i32), balance: bool, energy: f32) -> Option<Traverse> {
+    let (x, z) = pos;
+    let (dx, dz) = dir;
+    if dx.abs() + dz.abs() != 1 {
+        return None;
+    }
+    let h = tile(x, z)?;
+    let next = tile(x + dx, z + dz);
+    let (distance, nh, cost) = match next {
+        Some(nh) if (nh - h).abs() <= 1. => (1, nh, 0.),
+        Some(nh) if balance && nh - h == 2. => (1, nh, 0.38),
+        None if balance => {
+            let nh = tile(x + 2 * dx, z + 2 * dz)?;
+            if (nh - h).abs() > 1. {
+                return None;
+            }
+            (2, nh, 0.32)
+        }
+        _ => return None,
+    };
+    if energy + 0.0001 < cost {
+        return None;
+    }
+    Some(Traverse {
+        dx,
+        dz,
+        distance,
+        dh: nh - h,
+        cost,
+    })
+}
+pub fn can_lean(pos: (i32, i32), dir: (i32, i32)) -> bool {
+    let (x, z) = pos;
+    let (dx, dz) = dir;
+    match (tile(x, z), tile(x + dx, z + dz)) {
+        (Some(_), None) => true,
+        (Some(h), Some(nh)) if nh - h == 2. => true,
+        _ => false,
     }
 }
 #[derive(Clone, Copy)]
@@ -36,14 +140,16 @@ pub struct View {
     cx: f32,
     cy: f32,
     s: f32,
+    ox: f32,
+    oz: f32,
 }
 impl View {
-    pub fn new(cx: f32, cy: f32, s: f32) -> Self {
-        Self { cx, cy, s }
+    pub fn new(cx: f32, cy: f32, s: f32, ox: f32, oz: f32) -> Self {
+        Self { cx, cy, s, ox, oz }
     }
     fn p(&self, v: V) -> (f32, f32) {
-        let x = v.x - 5.7;
-        let z = v.z - 3.8;
+        let x = v.x - self.ox;
+        let z = v.z - self.oz;
         (
             self.cx + (x - z) * 0.8660254 * self.s,
             self.cy + ((x + z) * 0.43 - v.y) * self.s,
@@ -74,34 +180,84 @@ impl View {
     }
     fn block(&self, c: &mut Canvas, x: f32, z: f32, h: f32) {
         let (a, b) = (x + 1., z + 1.);
-        let bottom = -0.85;
-        self.poly(
-            c,
-            &[
-                V::new(a, h, z),
-                V::new(a, h, b),
-                V::new(a, bottom, b),
-                V::new(a, bottom, z),
-            ],
-            0x234052,
-            Some(0x102838),
-        );
-        self.poly(
-            c,
-            &[
-                V::new(x, h, b),
-                V::new(a, h, b),
-                V::new(a, bottom, b),
-                V::new(x, bottom, b),
-            ],
-            0x193445,
-            Some(0x102838),
-        );
-        self.line(c, V::new(x, -0.56, b), V::new(a, -0.56, b), 0x315265);
-        self.line(c, V::new(a, -0.56, z), V::new(a, -0.56, b), 0x395b69);
+        let ix = x as i32;
+        let iz = z as i32;
+        let east = tile(ix + 1, iz);
+        let south = tile(ix, iz + 1);
+        // Only exposed faces are drawn. Tall courts continue down to the lower shelf.
+        if east.map_or(true, |n| n < h) {
+            let bottom = east.unwrap_or(h) - 0.85;
+            self.poly(
+                c,
+                &[
+                    V::new(a, h, z),
+                    V::new(a, h, b),
+                    V::new(a, bottom, b),
+                    V::new(a, bottom, z),
+                ],
+                0x29495c,
+                Some(0x152d3c),
+            );
+            self.line(
+                c,
+                V::new(a, bottom + 0.20, z),
+                V::new(a, bottom + 0.20, b),
+                0x466878,
+            );
+            self.line(
+                c,
+                V::new(a, h - 0.18, z + 0.12),
+                V::new(a, h - 0.18, b - 0.12),
+                0x527586,
+            );
+            for u in [0.23, 0.77] {
+                self.line(
+                    c,
+                    V::new(a, h - 0.30, z + u),
+                    V::new(a, (h - 0.62).max(bottom), z + u),
+                    0x1b3646,
+                );
+            }
+        }
+        if south.map_or(true, |n| n < h) {
+            let bottom = south.unwrap_or(h) - 0.85;
+            self.poly(
+                c,
+                &[
+                    V::new(x, h, b),
+                    V::new(a, h, b),
+                    V::new(a, bottom, b),
+                    V::new(x, bottom, b),
+                ],
+                0x1d394c,
+                Some(0x112938),
+            );
+            self.line(
+                c,
+                V::new(x, bottom + 0.20, b),
+                V::new(a, bottom + 0.20, b),
+                0x345768,
+            );
+            self.line(
+                c,
+                V::new(x + 0.12, h - 0.18, b),
+                V::new(a - 0.12, h - 0.18, b),
+                0x416473,
+            );
+            for u in [0.23, 0.77] {
+                self.line(
+                    c,
+                    V::new(x + u, h - 0.30, b),
+                    V::new(x + u, (h - 0.62).max(bottom), b),
+                    0x142f40,
+                );
+            }
+        }
         self.top(c, x, z, h, 0., 0x72959b, Some(0x264955));
-        let color = if h > 0.5 {
-            0xb6d5ca
+        let color = if h > 2.5 {
+            0x9caecb
+        } else if h > 0.5 {
+            0xa2c8bc
         } else if (x as i32 + z as i32) % 2 == 0 {
             0x91b8b7
         } else {
@@ -123,14 +279,23 @@ impl View {
     pub fn scene(
         &self,
         c: &mut Canvas,
-        collected: [bool; 3],
+        collected: [bool; 5],
+        preview: bool,
         pos: (f32, f32, f32),
         roll: Option<(i32, i32, f32)>,
         t: f32,
+        balancing: bool,
     ) {
         let mut cells = Vec::new();
-        for z in 0..8 {
-            for x in 0..12 {
+        for z in 0..HEIGHT as i32 {
+            for x in 0..WIDTH as i32 {
+                if preview && (x > 8 || z < 16) {
+                    continue;
+                }
+                let (sx, sy) = self.p(V::new(x as f32, 0., z as f32));
+                if sx < -200. || sx > W as f32 + 200. || sy < -200. || sy > H as f32 + 200. {
+                    continue;
+                }
                 if let Some(h) = tile(x, z) {
                     cells.push((x, z, h));
                 }
@@ -141,19 +306,51 @@ impl View {
             self.block(c, x as f32, z as f32, h);
         }
         for (i, &(x, z)) in GEMS.iter().enumerate() {
-            if !collected[i] {
+            if !collected[i] && (!preview || x <= 8 && z >= 16) {
                 self.gem(c, x as f32 + 0.5, z as f32 + 0.5, t + i as f32);
             }
         }
-        let (gx, gz) = (10., 1.);
-        self.top(c, gx, gz, 1.035, 0.09, 0x126f6e, Some(AQUA));
-        self.top(c, gx, gz, 1.045, 0.25, 0x55dfcd, Some(0xbaffdf));
+        let (gx, gz) = (EXIT.0 as f32, EXIT.1 as f32);
+        if !preview {
+            self.top(c, gx, gz, 3.035, 0.06, 0x126f6e, Some(AQUA));
+            self.top(c, gx, gz, 3.045, 0.26, 0x55dfcd, Some(0xbaffdf));
+            // Amber chevrons identify the wall and the three broken spans.
+            for (mx, mz) in [(10., 20.), (18., 14.), (33., 6.), (18., 10.)] {
+                if let Some(h) = tile(mx as i32, mz as i32) {
+                    self.top(c, mx, mz, h + 0.026, 0.24, 0xc28b52, Some(0xffcf83));
+                    self.line(
+                        c,
+                        V::new(mx + 0.32, h + 0.04, mz + 0.35),
+                        V::new(mx + 0.68, h + 0.04, mz + 0.65),
+                        GOLD,
+                    );
+                }
+            }
+        }
         let (x, z, h) = pos;
-        self.top(c, x.floor(), z.floor(), h + 0.025, 0.13, 0x587f81, None);
+        let ground = tile(x.floor() as i32, z.floor() as i32).unwrap_or(h);
+        let shadow = self.p(V::new(x + 0.12, ground + 0.035, z + 0.12));
+        c.glow(
+            shadow.0,
+            shadow.1,
+            self.s * 0.72,
+            self.s * 0.32,
+            0x102530,
+            0.72,
+        );
+        if balancing {
+            let p = self.p(V::new(x, ground + 0.05, z));
+            c.glow(p.0, p.1, self.s * 0.9, self.s * 0.42, AQUA, 0.65);
+        }
         self.cube(c, x, z, h, roll);
     }
     fn gem(&self, c: &mut Canvas, x: f32, z: f32, t: f32) {
         let y = tile(x as i32, z as i32).unwrap_or(0.) + 0.42 + 0.09 * (t * 2.).sin();
+        let ground = tile(x as i32, z as i32).unwrap_or(0.);
+        let p = self.p(V::new(x, ground + 0.035, z));
+        c.glow(p.0, p.1, self.s * 0.65, self.s * 0.32, 0xffb35d, 0.40);
+        let p = self.p(V::new(x, y, z));
+        c.glow(p.0, p.1, self.s * 0.43, self.s * 0.43, 0xffb35d, 0.22);
         let top = V::new(x, y + 0.23, z);
         let bot = V::new(x, y - 0.22, z);
         let ring = [

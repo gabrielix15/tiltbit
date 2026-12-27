@@ -4,20 +4,24 @@ An original isometric rolling-block puzzle for Linux PCs, inspired by the broad 
 
 ## First level
 
-Roll the block across the floating platforms, collect all three amber shards, and reach the teal exit. The first level introduces elevation and route planning.
+Explore a larger route through the Arrival Terrace, Broken Causeway, Lower Court, Narrow Passage, Wall Court, High Causeway, and Beacon Terrace. Collect all five amber shards and reach the teal exit.
 
 ## Controls
 
 | Action | Key |
 | --- | --- |
 | Roll on the grid | WASD or arrow keys |
+| Balance | Hold Shift while moving |
+| Route overview | Tab |
 | Restart level | R |
 | Pause / resume | Esc |
 | Toggle sound | M |
 | Navigate menus | Up / down |
 | Select | Enter / Space |
 
-Menu buttons also support the mouse. Direction keys follow the level's grid axes in the isometric view.
+Direction keys follow the level's grid axes in the isometric view. Hold Shift and move toward a one-cell gap to cross it, or toward a two-unit wall to climb it. These moves consume balance charge. Release Shift to recharge. Holding Shift toward an exposed edge also leans the block. The overview shows the full route and remaining shards.
+
+Menu buttons also support the mouse.
 
 ## Build from source
 

@@ -17,63 +17,77 @@ enum Screen {
     Game,
     Pause,
     Victory,
+    Map,
 }
 struct Game {
     screen: Screen,
     selected: usize,
     pos: (i32, i32),
-    gems: [bool; 3],
+    gems: [bool; 5],
     moves: u32,
-    roll: Option<(i32, i32, f32, f32)>,
+    roll: Option<(Traverse, f32)>,
     held: Option<(i32, i32)>,
+    facing: (i32, i32),
     repeat: f32,
     notice: f32,
+    hint: &'static str,
+    balancing: bool,
+    energy: f32,
+    camera: (f32, f32, f32),
 }
 impl Game {
     fn new() -> Self {
         Self {
             screen: Screen::Loading,
             selected: 0,
-            pos: (1, 6),
-            gems: [false; 3],
+            pos: START,
+            gems: [false; 5],
             moves: 0,
             roll: None,
             held: None,
+            facing: (1, 0),
             repeat: 0.,
             notice: 0.,
+            hint: "",
+            balancing: false,
+            energy: 1.,
+            camera: (START.0 as f32 + 2.7, START.1 as f32 - 1.3, 0.),
         }
     }
     fn reset(&mut self) {
-        self.pos = (1, 6);
-        self.gems = [false; 3];
-        self.moves = 0;
-        self.roll = None;
-        self.held = None;
-        self.notice = 0.;
+        *self = Self::new();
         self.screen = Screen::Game;
-        self.selected = 0;
+    }
+    fn message(&mut self, s: &'static str) {
+        self.hint = s;
+        self.notice = 1.6;
     }
     fn step(&mut self, dx: i32, dz: i32, a: &mut Audio) {
         if self.roll.is_some() {
             return;
         }
-        let (x, z) = (self.pos.0 + dx, self.pos.1 + dz);
-        let h = tile(self.pos.0, self.pos.1).unwrap();
-        if let Some(nh) = tile(x, z) {
-            if (nh - h).abs() > 1.01 {
-                return;
-            }
-            if (x, z) == (10, 1) && self.gems.iter().any(|g| !*g) {
-                self.notice = 2.;
-                a.cue(2);
-                return;
-            }
-            self.roll = Some((dx, dz, 0., nh - h));
+        self.facing = (dx, dz);
+        if (self.pos.0 + dx, self.pos.1 + dz) == EXIT && self.gems.iter().any(|g| !*g) {
+            self.message("COLLECT ALL SHARDS TO EXIT");
+            return;
+        }
+        if let Some(m) = traverse(self.pos, (dx, dz), self.balancing, self.energy) {
+            self.energy = (self.energy - m.cost).max(0.);
+            self.roll = Some((m, 0.));
             self.moves += 1;
-            a.cue(1);
+            a.cue(if m.cost > 0. { 4 } else { 1 });
         } else {
-            self.notice = 1.;
-            a.cue(2);
+            let h = tile(self.pos.0, self.pos.1).unwrap();
+            let wall = tile(self.pos.0 + dx, self.pos.1 + dz).map_or(false, |n| n - h == 2.);
+            self.message(if self.balancing && self.energy < 0.38 {
+                "BALANCE LOW - RELEASE SHIFT"
+            } else if wall {
+                "HOLD SHIFT TO CLIMB"
+            } else if can_lean(self.pos, (dx, dz)) {
+                "HOLD SHIFT TO CROSS A GAP"
+            } else {
+                "PATH BLOCKED"
+            });
         }
     }
     fn update(&mut self, dt: f32, a: &mut Audio) {
@@ -81,11 +95,11 @@ impl Game {
         if self.screen != Screen::Game {
             return;
         }
-        if let Some((dx, dz, p, dh)) = self.roll {
-            let p = p + dt / 0.18;
+        if let Some((m, p)) = self.roll {
+            let p = p + dt / 0.23;
             if p >= 1. {
-                self.pos.0 += dx;
-                self.pos.1 += dz;
+                self.pos.0 += m.dx * m.distance;
+                self.pos.1 += m.dz * m.distance;
                 self.roll = None;
                 for (i, &g) in GEMS.iter().enumerate() {
                     if self.pos == g && !self.gems[i] {
@@ -93,22 +107,52 @@ impl Game {
                         a.cue(4);
                     }
                 }
-                if self.pos == (10, 1) && self.gems.iter().all(|g| *g) {
+                if self.pos == EXIT && self.gems.iter().all(|g| *g) {
                     self.screen = Screen::Victory;
                     self.held = None;
                     self.selected = 0;
                     a.cue(3);
                 }
             } else {
-                self.roll = Some((dx, dz, p, dh));
+                self.roll = Some((m, p));
             }
         }
         self.repeat -= dt;
         if self.roll.is_none() && self.repeat <= 0. {
             if let Some((dx, dz)) = self.held {
                 self.step(dx, dz, a);
-                self.repeat = 0.19;
+                self.repeat = 0.24;
             }
+        }
+        let leaning = self.balancing && self.roll.is_none() && can_lean(self.pos, self.facing);
+        if leaning {
+            self.energy = (self.energy - dt * 0.055).max(0.);
+        } else if !self.balancing {
+            self.energy = (self.energy + dt * 0.20).min(1.);
+        }
+        let (x, z, h) = self.position();
+        let k = 1. - (-dt * 5.).exp();
+        self.camera.0 += (x + 2.2 - self.camera.0) * k;
+        self.camera.1 += (z - 2.2 - self.camera.1) * k;
+        self.camera.2 += (h - self.camera.2) * k;
+    }
+    fn position(&self) -> (f32, f32, f32) {
+        let (x, z) = (self.pos.0, self.pos.1);
+        let h = tile(x, z).unwrap_or(0.);
+        if let Some((m, p)) = self.roll {
+            let extra = (m.distance - 1) as f32 * p;
+            let lift = if m.cost > 0. {
+                (std::f32::consts::PI * p).sin() * 0.55
+            } else {
+                0.
+            };
+            (
+                x as f32 + 0.5 + m.dx as f32 * extra,
+                z as f32 + 0.5 + m.dz as f32 * extra,
+                h + m.dh * p + lift,
+            )
+        } else {
+            (x as f32 + 0.5, z as f32 + 0.5, h)
         }
     }
     fn activate(&mut self, a: &mut Audio) -> bool {
@@ -168,6 +212,13 @@ impl Game {
             115 | 1073741905 => Some((0, 1)),
             _ => None,
         };
+        if key == 1073742049 || key == 1073742053 {
+            self.balancing = down && self.screen == Screen::Game;
+            if down {
+                self.repeat = 0.;
+            }
+            return true;
+        }
         if !down {
             if dir.is_some() && self.held == dir {
                 self.held = None;
@@ -177,12 +228,19 @@ impl Game {
         if self.screen == Screen::Game {
             if let Some((dx, dz)) = dir {
                 self.held = Some((dx, dz));
-                self.repeat = 0.18;
+                self.facing = (dx, dz);
+                self.repeat = 0.24;
                 self.step(dx, dz, a);
+            } else if key == 9 {
+                self.screen = Screen::Map;
+                self.held = None;
+                self.balancing = false;
+                a.cue(0);
             } else if key == 27 {
                 self.screen = Screen::Pause;
                 self.selected = 0;
                 self.held = None;
+                self.balancing = false;
                 a.cue(0);
             } else if key == 114 {
                 self.reset();
@@ -191,6 +249,9 @@ impl Game {
                 a.enabled = !a.enabled;
                 a.cue(0);
             }
+        } else if self.screen == Screen::Map && (key == 9 || key == 27) {
+            self.screen = Screen::Game;
+            a.cue(0);
         } else if self.count() > 0 {
             let n = self.count();
             match key {
@@ -246,12 +307,14 @@ fn draw(c: &mut Canvas, g: &Game, t: f32, a: &Audio) {
         }
         Screen::Menu => {
             c.orbits(690., 273., t);
-            View::new(690., 280. + (t * 1.5).sin() * 3., 36.).scene(
+            View::new(690., 280. + (t * 1.5).sin() * 3., 32., 4.5, 20.5).scene(
                 c,
-                [false; 3],
-                (2.5, 6.5, 0.),
+                [false; 5],
+                true,
+                (2.5, 20.5, 0.),
                 None,
                 t,
+                false,
             );
             c.rect(36, 55, 26, 3, AQUA);
             c.text("FIELD STUDIES / 01", 36, 76, 2, AQUA);
@@ -270,41 +333,96 @@ fn draw(c: &mut Canvas, g: &Game, t: f32, a: &Audio) {
             c.text("TILTBIT / 0.1", 36, 566, 2, MUTED);
             c.text("LINUX EDITION", 758, 566, 2, MUTED);
         }
+        Screen::Map => {
+            c.rect(108, 45, 744, 510, 0x10232e);
+            c.rect(108, 45, 744, 3, AQUA);
+            c.text("01 / ROUTE OVERVIEW", 133, 62, 2, WHITE);
+            c.text("TAB TO RETURN", 660, 62, 2, MUTED);
+            let (ox, oy, sz) = (150, 108, 15);
+            for z in 0..26 {
+                for x in 0..44 {
+                    if let Some(h) = tile(x, z) {
+                        let col = if h > 2. {
+                            0x899fbe
+                        } else if h > 0. {
+                            0x76ad9e
+                        } else {
+                            0x719b9d
+                        };
+                        c.rect(ox + x * sz, oy + z * sz, sz - 1, sz - 1, col);
+                    }
+                }
+            }
+            for (i, &(x, z)) in GEMS.iter().enumerate() {
+                if !g.gems[i] {
+                    c.rect(ox + x * sz + 4, oy + z * sz + 4, 7, 7, GOLD);
+                }
+            }
+            c.rect(ox + EXIT.0 * sz + 3, oy + EXIT.1 * sz + 3, 9, 9, AQUA);
+            c.rect(ox + g.pos.0 * sz + 2, oy + g.pos.1 * sz + 2, 11, 11, WHITE);
+            c.text("WHITE / YOU", 133, 515, 1, WHITE);
+            c.text("AMBER / SHARDS", 290, 515, 1, GOLD);
+            c.text("TEAL / EXIT", 500, 515, 1, AQUA);
+        }
         _ => {
-            let (dx, dz, p, dh) = g.roll.unwrap_or((0, 0, 0., 0.));
-            let (x, z) = (g.pos.0, g.pos.1);
-            let h = tile(x, z).unwrap_or(0.);
-            let roll = if g.roll.is_some() {
-                Some((dx, dz, p))
+            let (x, z, h) = g.position();
+            let roll = if let Some((m, p)) = g.roll {
+                Some((m.dx, m.dz, p))
+            } else if g.balancing && g.energy > 0. && can_lean(g.pos, g.facing) {
+                Some((g.facing.0, g.facing.1, 0.5))
             } else {
                 None
             };
-            View::new(480., 290., 51.).scene(
-                c,
-                g.gems,
-                (x as f32 + 0.5, z as f32 + 0.5, h + dh * p),
-                roll,
-                t,
-            );
-            c.rect(0, 0, 960, 57, INK);
+            let scale = 47.;
+            View::new(
+                480.,
+                290. + g.camera.2 * scale,
+                scale,
+                g.camera.0,
+                g.camera.1,
+            )
+            .scene(c, g.gems, false, (x, z, h), roll, t, g.balancing);
+            c.rect(0, 0, 960, 58, INK);
             c.rect(25, 17, 3, 22, AQUA);
-            c.text("01 / FIRST LIGHT", 38, 20, 2, WHITE);
+            c.text(
+                &format!("01 / {}", district(g.pos.0, g.pos.1)),
+                38,
+                19,
+                2,
+                WHITE,
+            );
             let count = g.gems.iter().filter(|v| **v).count();
-            c.text(&format!("SHARDS {}/3", count), 526, 20, 2, GOLD);
-            c.text(&format!("MOVES {}", g.moves), 750, 20, 2, WHITE);
-            c.rect(0, 548, 960, 52, INK);
-            c.text("WASD / ARROWS MOVE", 25, 566, 2, MUTED);
-            c.text("R RESET", 354, 566, 2, MUTED);
-            c.text("ESC PAUSE", 530, 566, 2, MUTED);
-            c.text("M SOUND", 748, 566, 2, MUTED);
+            c.text(&format!("SHARDS {}/5", count), 594, 19, 2, GOLD);
+            c.text(&format!("MOVES {}", g.moves), 788, 19, 2, WHITE);
+            c.rect(0, 542, 960, 58, INK);
+            c.text("WASD MOVE", 25, 558, 2, MUTED);
+            c.text(
+                "SHIFT BALANCE",
+                173,
+                558,
+                2,
+                if g.balancing { AQUA } else { WHITE },
+            );
+            c.text("TAB MAP", 625, 550, 1, MUTED);
+            c.text("R RESET / ESC PAUSE", 650, 566, 1, MUTED);
+            c.text("CHARGE", 365, 550, 1, MUTED);
+            c.rect(365, 568, 255, 6, 0x243b45);
+            c.rect(
+                365,
+                568,
+                (255. * g.energy) as i32,
+                6,
+                if g.energy < 0.38 { GOLD } else { AQUA },
+            );
+            for i in 1..5 {
+                c.rect(365 + i * 51, 568, 2, 6, INK);
+            }
             if g.notice > 0. {
-                let msg = if g.pos.0 == 10 || g.gems.iter().any(|v| !*v) {
-                    "COLLECT ALL SHARDS TO EXIT"
-                } else {
-                    "PATH BLOCKED"
-                };
-                c.rect(280, 493, 400, 32, 0x173b43);
-                c.text(msg, 300, 503, 2, AQUA);
+                c.rect(235, 486, 490, 38, 0x173b43);
+                c.text(g.hint, 252, 496, 2, AQUA);
+            } else if g.pos == START && g.moves == 0 {
+                c.rect(205, 486, 550, 38, 0x173b43);
+                c.text("COLLECT SHARDS / HOLD SHIFT AT GAPS", 222, 496, 2, AQUA);
             }
             if g.screen == Screen::Pause || g.screen == Screen::Victory {
                 c.rect(300, 165, 360, 260, 0x10232e);
@@ -470,25 +588,33 @@ fn main() {
 mod tests {
     use super::*;
     #[test]
-    fn level_is_connected() {
+    fn level_is_connected_with_balance() {
         let mut seen = std::collections::HashSet::new();
-        let mut q = std::collections::VecDeque::from([(1, 6)]);
+        let mut q = std::collections::VecDeque::from([START]);
         while let Some((x, z)) = q.pop_front() {
             if !seen.insert((x, z)) {
                 continue;
             }
-            let h = tile(x, z).unwrap();
-            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                if let Some(nh) = tile(x + dx, z + dz) {
-                    if (nh - h).abs() <= 1. && !seen.contains(&(x + dx, z + dz)) {
-                        q.push_back((x + dx, z + dz));
+            for dir in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                if let Some(m) = traverse((x, z), dir, true, 1.) {
+                    let p = (x + m.dx * m.distance, z + m.dz * m.distance);
+                    if !seen.contains(&p) {
+                        q.push_back(p);
                     }
                 }
             }
         }
-        assert!(seen.contains(&(10, 1)));
+        assert!(seen.contains(&EXIT));
         for gem in GEMS {
-            assert!(seen.contains(&gem));
+            assert!(seen.contains(&gem), "{gem:?} unreachable");
         }
+    }
+    #[test]
+    fn gaps_and_walls_require_charge() {
+        assert!(traverse((10, 20), (1, 0), false, 1.).is_none());
+        assert_eq!(traverse((10, 20), (1, 0), true, 1.).unwrap().distance, 2);
+        assert!(traverse((18, 10), (0, -1), false, 1.).is_none());
+        assert_eq!(traverse((18, 10), (0, -1), true, 1.).unwrap().dh, 2.);
+        assert!(traverse((18, 10), (0, -1), true, 0.1).is_none());
     }
 }
