@@ -1,0 +1,11 @@
+[package]
+name = "tiltbit"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "An original rolling-block puzzle game"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Tiltbit
+Comment=Isometric rolling-block puzzle
+Exec=tiltbit
+Icon=tiltbit
+Categories=Game;LogicGame;
+Terminal=false
